@@ -10,6 +10,8 @@ Corrected Gradio Facial Emotion Recognition app (single-file).
     FER_MODEL_PATH -> path to .h5 model
     FER_LABEL_PRESET -> "affectnet_7" or "affectnet_8" (optional)
     FER_IMG_SIZE -> "W,H" (optional, overrides model input size)
+    FER_CLASS_LABELS -> JSON list in verified training class order (optional)
+    FER_EQUALIZE_GRAY -> 1 to enable experimental grayscale contrast equalization
 """
 
 import os
@@ -35,8 +37,10 @@ import gradio as gr
 load_dotenv()
 
 # Model path and label presets
-MODEL_PATH = os.environ.get("FER_MODEL_PATH", "emModel_1.h5")
+MODEL_PATH = os.environ.get("FER_MODEL_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "emModel_1.h5"))
 LABEL_PRESET = os.environ.get("FER_LABEL_PRESET", "").strip()  # e.g. "affectnet_7"
+CLASS_LABELS_ENV = os.environ.get("FER_CLASS_LABELS", "").strip()
+EQUALIZE_GRAY = os.environ.get("FER_EQUALIZE_GRAY", "0") == "1"
 IMG_SIZE_ENV = os.environ.get("FER_IMG_SIZE", "").strip()  # expected format "W,H" (width,height)
 # NOTE: OpenCV resize takes (width, height)
 
@@ -105,8 +109,20 @@ if IMG_SIZE is None:
 
 # choose labels
 def pick_labels():
-    if LABEL_PRESET and LABEL_PRESET in LABEL_PRESETS:
-        return LABEL_PRESETS[LABEL_PRESET]
+    if CLASS_LABELS_ENV:
+        labels = json.loads(CLASS_LABELS_ENV)
+        if not isinstance(labels, list) or not all(isinstance(x, str) and x.strip() for x in labels):
+            raise ValueError("FER_CLASS_LABELS must be a JSON array of nonempty strings.")
+        if len(set(labels)) != len(labels) or (num_outputs is not None and len(labels) != num_outputs):
+            raise ValueError("FER_CLASS_LABELS must contain one unique label per model output.")
+        return labels
+    if LABEL_PRESET:
+        if LABEL_PRESET not in LABEL_PRESETS:
+            raise ValueError(f"Unknown FER_LABEL_PRESET: {LABEL_PRESET}")
+        labels = LABEL_PRESETS[LABEL_PRESET]
+        if num_outputs is not None and len(labels) != num_outputs:
+            raise ValueError("Selected preset length does not match model outputs.")
+        return labels
     if num_outputs == 7:
         return LABEL_PRESETS.get("affectnet_7")
     if num_outputs == 8:
@@ -136,6 +152,8 @@ def _prepare_face(face_img_bgr):
     if model_input_channels == 1:
         gray = cv2.cvtColor(face_img_bgr, cv2.COLOR_BGR2GRAY)
         resized = cv2.resize(gray, IMG_SIZE, interpolation=cv2.INTER_AREA)
+        if EQUALIZE_GRAY:
+            resized = cv2.equalizeHist(resized)
         arr = resized.astype("float32") / 255.0
         arr = np.expand_dims(arr, axis=-1)  # (H,W,1)
     else:
